@@ -1,0 +1,219 @@
+name: Publish GHCR image
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - .github/workflows/publish-image.yml
+      - Dockerfile
+      - .dockerignore
+      - licenses/**
+  schedule:
+    # Check upstream once an hour. GitHub may delay scheduled runs.
+    - cron: '17 * * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Upstream release tag (for example v2.11.1); leave empty for latest'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: pcrcalculator-ghcr-publish
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: cc004/PCRCalculator
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out packaging repository
+        uses: actions/checkout@v4
+
+      - name: Set lowercase GHCR image name
+        id: image
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve upstream release and Linux server asset
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          release_json="$RUNNER_TEMP/upstream-release.json"
+          latest_json="$RUNNER_TEMP/upstream-latest.json"
+
+          gh api "repos/${UPSTREAM_REPO}/releases/latest" > "$latest_json"
+
+          if [[ -n "$REQUESTED_TAG" ]]; then
+            if [[ ! "$REQUESTED_TAG" =~ ^[A-Za-z0-9._-]+$ ]]; then
+              echo "::error::tag contains unsupported characters: $REQUESTED_TAG"
+              exit 1
+            fi
+            gh api "repos/${UPSTREAM_REPO}/releases/tags/${REQUESTED_TAG}" > "$release_json"
+          else
+            cp "$latest_json" "$release_json"
+          fi
+
+          tag="$(jq -er '.tag_name' "$release_json")"
+          asset_count="$(jq '[.assets[] | select(.name | test("^PCRCalculator-.+-server-linux\\.zip$"))] | length' "$release_json")"
+          if [[ "$asset_count" != "1" ]]; then
+            echo "::error::Expected exactly one Linux server zip for ${tag}, found ${asset_count}"
+            exit 1
+          fi
+
+          asset_json="$(jq -c '[.assets[] | select(.name | test("^PCRCalculator-.+-server-linux\\.zip$"))][0]' "$release_json")"
+          asset_name="$(jq -r '.name' <<< "$asset_json")"
+          asset_url="$(jq -r '.browser_download_url' <<< "$asset_json")"
+          digest="$(jq -r '.digest // empty' <<< "$asset_json")"
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::GitHub API did not report a sha256 digest for ${asset_name}"
+            exit 1
+          fi
+
+          hash="${digest#sha256:}"
+          safe_version="$(printf '%s' "$tag" | sed 's/^v//' | tr -c 'A-Za-z0-9_.-' '-' | cut -c1-100)"
+          latest_tag="$(jq -r '.tag_name' "$latest_json")"
+          publish_latest=false
+          if [[ "$tag" == "$latest_tag" ]]; then
+            publish_latest=true
+          fi
+
+          {
+            echo "tag=${tag}"
+            echo "version=v${safe_version}"
+            echo "asset_name=${asset_name}"
+            echo "asset_url=${asset_url}"
+            echo "digest=${hash}"
+            echo "short=${hash:0:12}"
+            echo "publish_latest=${publish_latest}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Download and verify the upstream release zip
+        shell: bash
+        env:
+          ASSET_URL: ${{ steps.release.outputs.asset_url }}
+          ASSET_NAME: ${{ steps.release.outputs.asset_name }}
+          EXPECTED_DIGEST: ${{ steps.release.outputs.digest }}
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/server-linux.zip"
+          curl --fail --location --silent --show-error \
+            --retry 5 --retry-delay 5 --retry-all-errors \
+            --output "$archive" "$ASSET_URL"
+
+          actual_digest="$(sha256sum "$archive" | awk '{print $1}')"
+          if [[ "$actual_digest" != "$EXPECTED_DIGEST" ]]; then
+            echo "::error::SHA-256 mismatch for ${ASSET_NAME}"
+            exit 1
+          fi
+
+          rm -rf stage
+          mkdir -p stage
+          unzip -q "$archive" -d stage
+          test -s stage/publish/PCRCalculatorServer
+          test -d stage/publish/Data
+          test -s stage/publish/Models/Arena/manifest.json
+          chmod 0755 stage/publish/PCRCalculatorServer
+          echo "Verified ${ASSET_NAME}: sha256=${actual_digest}"
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Check whether this release asset was already published
+        id: existing
+        shell: bash
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+          VERSION_TAG: ${{ steps.release.outputs.version }}
+          SHORT: ${{ steps.release.outputs.short }}
+        run: |
+          set -euo pipefail
+          if docker buildx imagetools inspect "${IMAGE}:${VERSION_TAG}-asset-${SHORT}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Prepare image tags
+        id: tags
+        shell: bash
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+          VERSION_TAG: ${{ steps.release.outputs.version }}
+          SHORT: ${{ steps.release.outputs.short }}
+          PUBLISH_LATEST: ${{ steps.release.outputs.publish_latest }}
+        run: |
+          set -euo pipefail
+          {
+            echo "list<<TAGS_EOF"
+            echo "${IMAGE}:${VERSION_TAG}-asset-${SHORT}"
+            echo "${IMAGE}:${VERSION_TAG}"
+            if [[ "$PUBLISH_LATEST" == "true" ]]; then
+              echo "${IMAGE}:latest"
+            fi
+            echo "TAGS_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build and push the image
+        id: build
+        if: github.event_name != 'schedule' || steps.existing.outputs.exists != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          build-args: PCR_PACKAGE_DIR=stage/publish
+          tags: ${{ steps.tags.outputs.list }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.description=PCRCalculator ${{ steps.release.outputs.tag }} Linux HTTP server
+            org.opencontainers.image.version=${{ steps.release.outputs.tag }}
+            org.opencontainers.image.licenses=LicenseRef-MZQ-1.0
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Write job summary
+        if: always() && steps.release.outcome == 'success'
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          ASSET_NAME: ${{ steps.release.outputs.asset_name }}
+          DIGEST: ${{ steps.release.outputs.digest }}
+          IMAGE: ${{ steps.image.outputs.name }}
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+        run: |
+          {
+            echo "## PCRCalculator container"
+            echo
+            echo "- Upstream release: \`${RELEASE_TAG}\`"
+            echo "- Linux asset: \`${ASSET_NAME}\`"
+            echo "- Asset SHA-256: \`${DIGEST}\`"
+            echo "- Image: \`${IMAGE}\`"
+            case "$BUILD_OUTCOME" in
+              success) echo "- Result: built and pushed" ;;
+              skipped) echo "- Result: already published; scheduled rebuild skipped" ;;
+              *) echo "- Result: build ${BUILD_OUTCOME:-not run}" ;;
+            esac
+          } >> "$GITHUB_STEP_SUMMARY"

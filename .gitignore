@@ -1,0 +1,7 @@
+# Local extracted release used for manual Docker builds.
+/PCRCalculator-*-server-linux/
+
+# Release archive extracted by .github/workflows/publish-image.yml.
+/stage/
+
+*.log

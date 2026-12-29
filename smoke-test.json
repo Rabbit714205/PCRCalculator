@@ -1,0 +1,30 @@
+[
+  {
+    "PlayerList": [
+      { "unitId": 131101 },
+      { "unitId": 128301 },
+      { "unitId": 100101 },
+      { "unitId": 129701 },
+      { "unitId": 101101 }
+    ],
+    "GuildEnemyList": [401610408],
+    "IsGuildBattle": true,
+    "ToMaxUnitAttr": true,
+    "BattleTime": 90,
+    "IsAutoMode": false,
+    "IsSetMode": true,
+    "IsSkipping": true,
+    "CalcStats": 1,
+    "NeedOnceResult": true,
+    "Settings": {
+      "UseFixedRandomSeed": true,
+      "RandomSeed": 666,
+      "ForceNoCritical_player": false,
+      "ForceNoCritical_enemy": false,
+      "ForceIgnoreDodge_player": false,
+      "ForceIgnoreDodge_enemy": false,
+      "ForceCritical_player": false,
+      "randomSpecialDatas": []
+    }
+  }
+]
