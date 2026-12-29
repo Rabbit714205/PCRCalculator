@@ -11,16 +11,39 @@ GitHub Actions 会定时检查上游 Release，并自动构建、发布新镜像
 ghcr.io/rabbit714205/pcrcalculator:latest
 ```
 
-版本标签如 `v2.11.1`。GHCR 包默认私有；匿名拉取前请在 GitHub Packages 页面把可见性改为 Public，
-私有拉取则需要先执行 `docker login ghcr.io`。
+版本标签如 `v2.11.1`。该 GHCR 镜像已设为公开，可以直接拉取；若以后改回私有，需要先执行
+`docker login ghcr.io`。
 
-## 启动
+## Docker Compose 启动
+
+把下面的内容保存为 `compose.yaml`，然后在该文件所在目录执行：
 
 ```powershell
-$env:PCR_IMAGE = 'ghcr.io/rabbit714205/pcrcalculator:latest'
 docker compose pull pcrcalculator
-docker compose up -d --no-build
+docker compose up -d
 ```
+
+```yaml
+name: pcrcalculator
+
+services:
+  pcrcalculator:
+    image: ghcr.io/rabbit714205/pcrcalculator:latest
+    restart: unless-stopped
+    ports:
+      - "${PCR_BIND_ADDR:-0.0.0.0}:${PCR_PORT:-8080}:8080"
+    environment:
+      TZ: Asia/Shanghai
+    volumes:
+      - pcr-data:/data
+    stop_grace_period: 30s
+
+volumes:
+  pcr-data:
+```
+
+仓库根目录里的 [compose.yaml](compose.yaml) 就是这份配置，不再需要通过 `PCR_IMAGE` 指定镜像。
+以后更新时重新执行上面的 `docker compose pull pcrcalculator` 和 `docker compose up -d` 即可。
 
 默认监听 `0.0.0.0:8080`，同一局域网的其他主机可通过 `http://<运行容器主机的IP>:8080` 访问。
 只允许本机访问时，先设置 `$env:PCR_BIND_ADDR = '127.0.0.1'` 再启动。Windows 防火墙如拦截连接，

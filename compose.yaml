@@ -2,12 +2,7 @@ name: pcrcalculator
 
 services:
   pcrcalculator:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      args:
-        PCR_PACKAGE_DIR: stage/publish
-    image: "${PCR_IMAGE:-pcrcalculator:latest}"
+    image: ghcr.io/rabbit714205/pcrcalculator:latest
     restart: unless-stopped
     ports:
       # All host interfaces by default so other LAN hosts can call the API.
