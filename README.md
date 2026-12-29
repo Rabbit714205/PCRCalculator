@@ -67,7 +67,7 @@ $response[0].OnceResult.currentDamage
 ```
 
 `smoke-test.json` 是按上游 API 文档构造的单场示例。其他主机访问时把 `127.0.0.1` 换成运行容器的
-主机 IP，例如 `http://192.168.2.26:8080/simulate`。另一个接口是 `POST /arena/suggest`。
+主机 IP，例如 `http://<运行容器主机的IP>:8080/simulate`。另一个接口是 `POST /arena/suggest`。
 
 服务没有身份认证，请仅在可信局域网使用，不要直接暴露到公网。
 
