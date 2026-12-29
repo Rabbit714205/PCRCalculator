@@ -23,6 +23,14 @@ RUN chmod 0755 /app/PCRCalculatorServer \
     && mkdir -p /data \
     && chown app:app /data
 
+# The upstream Linux package does not bundle SQLite. Provide the Debian runtime
+# library under the unversioned name expected by Mono.Data.Sqlite's P/Invoke.
+# hadolint ignore=DL3008
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libsqlite3-0 \
+    && ln -s /usr/lib/x86_64-linux-gnu/libsqlite3.so.0 /app/libsqlite3.so \
+    && rm -rf /var/lib/apt/lists/*
+
 # The upstream server writes 存档.json beside the executable in /app.
 # Running as root keeps that upstream save path writable.
 # hadolint ignore=DL3002
