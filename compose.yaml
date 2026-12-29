@@ -10,8 +10,9 @@ services:
     image: "${PCR_IMAGE:-pcrcalculator:latest}"
     restart: unless-stopped
     ports:
-      # Loopback only by default. This API has no built-in authentication.
-      - "${PCR_BIND_ADDR:-127.0.0.1}:${PCR_PORT:-8080}:8080"
+      # All host interfaces by default so other LAN hosts can call the API.
+      # Set PCR_BIND_ADDR=127.0.0.1 to restrict access to the host itself.
+      - "${PCR_BIND_ADDR:-0.0.0.0}:${PCR_PORT:-8080}:8080"
     environment:
       TZ: Asia/Shanghai
     volumes:
