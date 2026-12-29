@@ -23,7 +23,10 @@ RUN chmod 0755 /app/PCRCalculatorServer \
     && mkdir -p /data \
     && chown app:app /data
 
-USER 1654:1654
+# The upstream server writes 存档.json beside the executable in /app.
+# Running as root keeps that upstream save path writable.
+# hadolint ignore=DL3002
+USER 0:0
 EXPOSE 8080
 VOLUME ["/data"]
 
